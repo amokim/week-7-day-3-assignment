@@ -1,4 +1,4 @@
-export const API = "http://localhost:4000/api/auth";
+export const API = `${import.meta.env.VITE_API_URL || "http://localhost:4000/api"}/auth`;
 export const GOOGLE_AUTH_URL = `${API}/google`;
 
 export const OAUTH_ERRORS = {
