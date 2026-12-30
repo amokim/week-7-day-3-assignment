@@ -1,5 +1,7 @@
 # Week 7 Day 3: Full-Stack JWT Authentication
 
+**Live app:** https://frontend-production-a3e2c04b.up.railway.app/login
+
 A full-stack authentication app with a **React (Vite)** frontend and an **Express + Prisma (PostgreSQL)** backend. It covers:
 
 - Email/password registration with client-side validation
@@ -167,11 +169,11 @@ npm run dev     # http://localhost:5173
 
 ---
 
-## Deploying to Vercel
+## Deploying to Railway
 
-The repo holds two apps, so it is deployed as **two Vercel projects**, one for each folder. Deploying the repo root gives a `404 NOT_FOUND`, because there is no app there.
+The repo holds two apps, so it is deployed as **one Railway project with two services**, `backend` and `frontend`. Everything except the Google step is done in the terminal. Use the same Bash terminal throughout (WSL on Windows), because later steps reuse variables.
 
-You need a [Vercel](https://vercel.com) account, a hosted PostgreSQL database (these steps use [Supabase](https://supabase.com)), and a Google OAuth client. The Google variables are required: the API won't start without them.
+You need a [Railway](https://railway.com) account, a hosted PostgreSQL database (e.g. [Supabase](https://supabase.com)), and a Google OAuth client. The Google variables are required: the API won't start without them.
 
 ### 1. Clone the repository
 
@@ -180,67 +182,129 @@ git clone https://github.com/amokim/week-7-day-3-assignment.git
 cd week-7-day-3-assignment
 ```
 
-Vercel deploys from a GitHub repo you have access to. If this one isn't yours, fork it first and clone your fork instead.
-
 ### 2. Apply the database migrations
 
-Create `week-7-day-3-backend/.env` as shown in [Getting started](#1-backend). Set `DATABASE_URL` to the Supabase **session pooler** string (port `5432`), then run:
+Create `week-7-day-3-backend/.env` as shown in [Getting started](#1-backend). With Supabase, use the **session pooler** string (port `5432`) for `DATABASE_URL`. Then run:
 
 ```bash
 cd week-7-day-3-backend
 npm install
 npx prisma migrate deploy --config prisma7.config.ts
+cd ..
 ```
 
-### 3. Deploy the backend
+### 3. Install the Railway CLI and log in
 
-1. In Vercel, choose **Add New → Project** and import the repo.
-2. Set **Root Directory** to `week-7-day-3-backend`.
-3. Add these environment variables for **Production**:
+```bash
+bash <(curl -fsSL railway.com/install.sh)
+export PATH="$HOME/.railway/bin:$PATH"
+railway login --browserless
+```
 
-   | Name | Value |
-   |---|---|
-   | `DATABASE_URL` | Supabase **transaction pooler** string (port `6543`) |
-   | `JWT_SECRET` | A long random string, e.g. from `openssl rand -base64 48` |
-   | `GOOGLE_CLIENT_ID` | From Google Cloud Console |
-   | `GOOGLE_CLIENT_SECRET` | From Google Cloud Console |
-   | `GOOGLE_CALLBACK_URL` | `https://<BACKEND>.vercel.app/api/auth/google/callback` |
-   | `CLIENT_URL` | `https://<FRONTEND>.vercel.app` (used for the redirect after Google sign-in) |
-   | `FRONTEND_URL` | Same as `CLIENT_URL` (used for CORS) |
+### 4. Create the project, services and URLs
 
-   Enter values without quotes, and URLs without a trailing slash. `PORT` isn't needed. If you don't know the final URLs yet, use your best guess and correct them in step 5.
-4. Click **Deploy**. Prisma Client is generated during install by the `postinstall` script.
-5. Open `https://<BACKEND>.vercel.app/api/auth/me`. The API is working if it returns `Access denied. No token provided.` A 404 at `/` is normal, because the API has no route there.
+Run these from the repo root. If you're asked for variables, skip it.
 
-`week-7-day-3-backend/vercel.json` runs the API in Dublin (`dub1`). Change the region if your database is somewhere else.
+```bash
+railway init
+railway add --service backend
+railway add --service frontend
+railway domain --service backend --port 8080
+railway domain --service frontend --port 8080
+```
 
-### 4. Deploy the frontend
+Save the two URLs, with `https://` and no trailing slash:
 
-1. Choose **Add New → Project** and import the same repo again.
-2. Set **Root Directory** to `week-7-day-3-frontend`. The framework preset should be **Vite**.
-3. Add the environment variable `VITE_API_URL` with the value `https://<BACKEND>.vercel.app/api`.
-4. Click **Deploy**.
+```bash
+BACKEND_URL="https://YOUR-BACKEND.up.railway.app"
+FRONTEND_URL="https://YOUR-FRONTEND.up.railway.app"
+```
 
-`VITE_` variables end up in the browser bundle, so never put secrets in them. `week-7-day-3-frontend/vercel.json` sends every path to `index.html`, so refreshing `/login` or `/dashboard` doesn't give a 404.
+### 5. Set the environment variables
 
-### 5. Connect the two
+Copy the secrets from the local `.env` without printing them, and generate a new JWT secret:
 
-1. In the backend project, set `CLIENT_URL`, `FRONTEND_URL` and `GOOGLE_CALLBACK_URL` to the real production URLs.
-2. In Google Cloud Console, open your OAuth client and add the same `GOOGLE_CALLBACK_URL` under **Authorized redirect URIs**.
-3. Redeploy the backend. Environment variable changes only apply to new deployments.
+```bash
+for KEY in DATABASE_URL GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET; do
+  grep "^$KEY=" week-7-day-3-backend/.env | cut -d= -f2- | tr -d '"\r\n' \
+    | railway variable set "$KEY" --stdin --service backend --skip-deploys
+done
 
-### 6. Test it
+openssl rand -hex 48 | tr -d '\n' \
+  | railway variable set JWT_SECRET --stdin --service backend --skip-deploys
+```
 
-On the production frontend URL (preview URLs are blocked by CORS), register, log out, log in, refresh the dashboard, and sign in with Google.
+Set the URLs and ports:
+
+```bash
+railway variable set PORT=8080 \
+  CLIENT_URL="$FRONTEND_URL" \
+  FRONTEND_URL="$FRONTEND_URL" \
+  GOOGLE_CALLBACK_URL="$BACKEND_URL/api/auth/google/callback" \
+  --service backend --skip-deploys
+
+railway variable set PORT=8080 VITE_API_URL="$BACKEND_URL/api" \
+  --service frontend --skip-deploys
+```
+
+| Service | Variable | Used for |
+|---|---|---|
+| backend | `DATABASE_URL` | PostgreSQL connection |
+| backend | `JWT_SECRET` | Signing the JWTs |
+| backend | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google sign-in |
+| backend | `GOOGLE_CALLBACK_URL` | Where Google sends the user back to |
+| backend | `CLIENT_URL` | Redirect to the frontend after Google sign-in |
+| backend | `FRONTEND_URL` | Origin allowed by CORS |
+| frontend | `VITE_API_URL` | API address, built into the bundle, so set it before deploying |
+| both | `PORT` | Must match the port of the Railway domain |
+
+### 6. Deploy the backend
+
+Deploy from a clean copy that holds only the files the app needs. Uploading the folder directly from a Windows drive in WSL failed with `invalid character '\u0000'` in `package.json`.
+
+```bash
+rm -rf ~/railway-deploy/backend && mkdir -p ~/railway-deploy/backend
+(cd week-7-day-3-backend && cp -r package.json package-lock.json server.js prisma7.config.ts prisma .gitignore ~/railway-deploy/backend/)
+
+railway up ~/railway-deploy/backend --path-as-root --service backend --ci
+```
+
+Prisma Client is generated during install by the `postinstall` script. Once the service is up, this should return `Access denied. No token provided.`:
+
+```bash
+curl "$BACKEND_URL/api/auth/me"
+```
+
+### 7. Deploy the frontend
+
+```bash
+rm -rf ~/railway-deploy/frontend && mkdir -p ~/railway-deploy/frontend
+(cd week-7-day-3-frontend && tar --exclude=./node_modules --exclude=./dist --exclude=./.env -cf - .) | tar -xf - -C ~/railway-deploy/frontend
+
+railway up ~/railway-deploy/frontend --path-as-root --service frontend --ci
+```
+
+### 8. Allow the Google callback
+
+In Google Cloud Console, open **Credentials → your OAuth client** and add this under **Authorized redirect URIs**:
+
+```
+https://YOUR-BACKEND.up.railway.app/api/auth/google/callback
+```
+
+### 9. Test it
+
+Open the frontend URL, then register, log out, log in, refresh the dashboard, and sign in with Google.
 
 | Problem | Fix |
 |---|---|
-| `404 NOT_FOUND` on every page | Set the project's **Root Directory**, then redeploy |
+| Build fails | Run `railway logs --build --service backend` (or `frontend`) |
+| "Application failed to respond" | Run `railway logs --service backend`, and check that the domain's port is `8080` |
 | CORS error in the browser | Make `FRONTEND_URL` match the frontend URL exactly, then redeploy the backend |
-| `redirect_uri_mismatch` from Google | Use the same callback URL in Google and in `GOOGLE_CALLBACK_URL` |
 | Requests go to `localhost:4000` | Set `VITE_API_URL`, then redeploy the frontend |
-| `FUNCTION_INVOCATION_FAILED` | Check the backend logs, usually for a missing environment variable |
-| 500 on login or register | Check `DATABASE_URL` and that the migrations were applied |
+| `redirect_uri_mismatch` from Google | Use the same callback URL in Google and in `GOOGLE_CALLBACK_URL` |
+
+To deploy an update, repeat step 6 or 7, including the copy. Pushing to GitHub doesn't deploy anything with this setup.
 
 ---
 
